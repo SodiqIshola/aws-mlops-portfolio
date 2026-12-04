@@ -16,3 +16,7 @@ AVD-AWS-0089
 # CloudWatch log groups use default AWS-managed encryption rather than a
 # Customer-Managed KMS Key to keep costs at $0.
 AVD-AWS-0017
+
+# SNS topic uses AWS-managed encryption (alias/aws/sns) instead of a
+# Customer-Managed KMS Key to avoid $1/month KMS key charges.
+AVD-AWS-0136
