@@ -1,0 +1,129 @@
+name: "Project 01: End-to-End ML Pipeline"
+
+# Trigger manually with environment + region selectors, or automatically on push
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target deployment environment"
+        required: true
+        type: choice
+        default: "dev"
+        options:
+          - dev
+          - staging
+          - prod
+      aws_region:
+        description: "AWS region to deploy and run the pipeline"
+        required: true
+        type: choice
+        default: "us-east-1"
+        options:
+          - us-east-1
+          - us-east-2
+          - us-west-2
+          - ca-central-1
+          - eu-west-1
+  push:
+    branches: [main]
+    paths:
+      - "01-aws-sagemaker-churn-pipeline/**"
+      - ".github/workflows/01-ml-pipeline.yml"
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+  AWS_REGION: ${{ inputs.aws_region || 'us-east-1' }}
+  PROJECT_DIR: 01-aws-sagemaker-churn-pipeline
+
+jobs:
+  # ============================================================================
+  # JOB 1: Provision AWS Infrastructure for the Selected Environment & Region
+  # ============================================================================
+  deploy-infra:
+    name: Deploy Infrastructure (${{ inputs.environment || 'dev' }})
+    uses: ./.github/workflows/01-deploy-infra.yml
+    with:
+      environment: ${{ inputs.environment || 'dev' }}
+      aws_region: ${{ inputs.aws_region || 'us-east-1' }}
+    secrets: inherit
+
+  # ============================================================================
+  # JOB 2: Upload Raw Data & Run Preprocessing on GitHub Runner
+  # ============================================================================
+  preprocess-data:
+    name: Upload & Preprocess Data
+    needs: deploy-infra
+    runs-on: ubuntu-latest
+
+    env:
+      S3_BUCKET_NAMES: ${{ needs.deploy-infra.outputs.s3_bucket_names }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Upload Raw Dataset to S3
+        run: |
+          RAW_BUCKET=$(echo '${{ env.S3_BUCKET_NAMES }}' | jq -r '.["raw-data"]')
+          echo "Uploading california_housing.csv to s3://$RAW_BUCKET/ ($ENVIRONMENT - $AWS_REGION)..."
+          aws s3 cp "${{ env.PROJECT_DIR }}/data/california_housing.csv" "s3://$RAW_BUCKET/california_housing.csv"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Dependencies
+        working-directory: ${{ env.PROJECT_DIR }}/src
+        run: pip install -r requirements.txt
+
+      - name: Run Data Preprocessing
+        working-directory: ${{ env.PROJECT_DIR }}/src
+        run: python preprocessing.py
+
+  # ============================================================================
+  # JOB 3: Train Model, Evaluate & Register in SageMaker Model Registry
+  # ============================================================================
+  train-model:
+    name: Train & Register Model
+    needs: [deploy-infra, preprocess-data]
+    runs-on: ubuntu-latest
+
+    env:
+      S3_BUCKET_NAMES: ${{ needs.deploy-infra.outputs.s3_bucket_names }}
+      MODEL_PACKAGE_GROUP_ARN: ${{ needs.deploy-infra.outputs.model_package_group_arn }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Dependencies
+        working-directory: ${{ env.PROJECT_DIR }}/src
+        run: pip install -r requirements.txt
+
+      - name: Train, Evaluate & Register Model
+        working-directory: ${{ env.PROJECT_DIR }}/src
+        run: python train.py
+
+        

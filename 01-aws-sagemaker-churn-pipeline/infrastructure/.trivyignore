@@ -1,0 +1,18 @@
+# ==============================================================================
+# TRIVY IAC SECURITY IGNORE RULES
+# ==============================================================================
+# Intentional architectural exceptions for this portfolio project to avoid
+# unnecessary AWS KMS and extra S3 bucket storage costs.
+# ==============================================================================
+
+# S3 buckets use SSE-S3 (AES256) instead of Customer-Managed KMS Keys (SSE-KMS)
+# to avoid $1/month per KMS key charges in a demo environment.
+AVD-AWS-0132
+
+# S3 server access logging is omitted to avoid provisioning a separate logging
+# bucket and incurring extra storage/request costs.
+AVD-AWS-0089
+
+# CloudWatch log groups use default AWS-managed encryption rather than a
+# Customer-Managed KMS Key to keep costs at $0.
+AVD-AWS-0017

@@ -1,0 +1,102 @@
+name: "Project 01: Destroy Infrastructure"
+
+# Supports manual one-click teardown with environment/region selectors and safety check
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: "Target deployment environment to tear down"
+        required: false
+        type: string
+        default: "dev"
+      aws_region:
+        description: "AWS region where infrastructure was deployed"
+        required: false
+        type: string
+        default: "us-east-1"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Select the environment to tear down"
+        required: true
+        type: choice
+        default: "dev"
+        options:
+          - dev
+          - staging
+          - prod
+      aws_region:
+        description: "Select the AWS region to tear down"
+        required: true
+        type: choice
+        default: "us-east-1"
+        options:
+          - us-east-1
+          - us-east-2
+          - us-west-2
+          - ca-central-1
+          - eu-west-1
+      confirm_destroy:
+        description: "Type 'DESTROY' to confirm tearing down all AWS infrastructure"
+        required: true
+        type: string
+
+concurrency:
+  group: terraform-01-${{ inputs.environment || 'dev' }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+  AWS_REGION: ${{ inputs.aws_region || 'us-east-1' }}
+  INFRA_DIR: 01-aws-sagemaker-churn-pipeline/infrastructure
+  PROJECT_NAME: housing-churn-pipeline
+
+jobs:
+  terraform-destroy:
+    name: Teardown AWS Infra (${{ inputs.environment || 'dev' }})
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: ${{ env.INFRA_DIR }}
+
+    steps:
+      # 1. Require explicit 'DESTROY' confirmation on manual runs
+      - name: Verify Teardown Confirmation
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.confirm_destroy != 'DESTROY'
+        run: |
+          echo "Teardown aborted: You must type 'DESTROY' to confirm."
+          exit 1
+
+      # 2. Checkout code and authenticate with AWS via OIDC
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # 3. Initialize Terraform and remove all provisioned AWS resources for that environment
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Terraform Destroy
+        run: |
+          terraform destroy \
+            -var="project_name=$PROJECT_NAME" \
+            -var="environment=$ENVIRONMENT" \
+            -var="aws_region=$AWS_REGION" \
+            -auto-approve
+
+            

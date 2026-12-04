@@ -1,0 +1,95 @@
+name: "Project 01: PR Build Validation"
+
+# Runs automatically on any Pull Request modifying Project 01
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "01-aws-sagemaker-churn-pipeline/**"
+      - ".github/workflows/01-**"
+
+# Cancel older validation runs if new commits are pushed to the same PR
+concurrency:
+  group: pr-validate-01-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_DIR: 01-aws-sagemaker-churn-pipeline
+
+jobs:
+  # ============================================================================
+  # JOB 1: Validate Terraform Formatting, Syntax & Security
+  # ============================================================================
+  validate-terraform:
+    name: Terraform Format, Validate & Security Scan
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: ${{ env.PROJECT_DIR }}/infrastructure
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      # Check code formatting without modifying files
+      - name: Terraform Format Check
+        run: terraform fmt -check -recursive
+
+      # Initialize without backend or AWS credentials to validate syntax
+      - name: Terraform Init (No Backend)
+        run: terraform init -backend=false
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      # Static security scan on Terraform files (enforces HIGH/CRITICAL security standards)
+      - name: Run Trivy IaC Security Scan
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: "config"
+          scan-ref: ${{ env.PROJECT_DIR }}/infrastructure
+          trivyignores: ${{ env.PROJECT_DIR }}/infrastructure/.trivyignore
+          exit-code: "1"
+          severity: "HIGH,CRITICAL"
+
+  # ============================================================================
+  # JOB 2: Lint & Verify Python ML Scripts
+  # ============================================================================
+  validate-python:
+    name: Python Lint & Syntax Check
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: ${{ env.PROJECT_DIR }}/src
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Dependencies & Linter
+        run: |
+          pip install -r requirements.txt
+          pip install ruff
+
+      # Fast Python linter to catch syntax errors, undefined variables, and bad imports
+      - name: Lint Python Scripts with Ruff
+        run: ruff check .
+
+      # Compile all ML pipeline scripts to verify zero syntax errors
+      - name: Python Bytecode Compile Check
+        run: python -m py_compile preprocessing.py train.py predict.py

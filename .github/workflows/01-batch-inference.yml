@@ -1,0 +1,83 @@
+name: "Project 01: Batch Inference (Approved Model)"
+
+# Run independently across dev, staging, or prod using an Approved model version
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target deployment environment"
+        required: true
+        type: choice
+        default: "dev"
+        options:
+          - dev
+          - staging
+          - prod
+      aws_region:
+        description: "AWS region where the model and buckets live"
+        required: true
+        type: choice
+        default: "us-east-1"
+        options:
+          - us-east-1
+          - us-east-2
+          - us-west-2
+          - ca-central-1
+          - eu-west-1
+      model_package_arn:
+        description: "Specific Approved Model Package ARN (leave blank for latest Approved)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: ${{ inputs.aws_region }}
+  ENVIRONMENT: ${{ inputs.environment }}
+  PROJECT_DIR: 01-aws-sagemaker-churn-pipeline
+  PROJECT_NAME: housing-churn-pipeline
+
+jobs:
+  batch-inference:
+    name: Score Batch Data (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+
+    env:
+      MODEL_PACKAGE_ARN: ${{ inputs.model_package_arn }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # Dynamically construct bucket names & Model Group ARN for the selected environment
+      - name: Resolve Environment Resources
+        run: |
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          echo "S3_BUCKET_NAMES={\"processed-data\":\"${PROJECT_NAME}-${ENVIRONMENT}-processed-data-${ACCOUNT_ID}\",\"output-data\":\"${PROJECT_NAME}-${ENVIRONMENT}-output-data-${ACCOUNT_ID}\"}" >> $GITHUB_ENV
+          echo "MODEL_PACKAGE_GROUP_ARN=arn:aws:sagemaker:${AWS_REGION}:${ACCOUNT_ID}:model-package-group/${PROJECT_NAME}-${ENVIRONMENT}-models" >> $GITHUB_ENV
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Dependencies
+        working-directory: ${{ env.PROJECT_DIR }}/src
+        run: pip install -r requirements.txt
+
+      # Verifies model approval in SageMaker Registry and scores batch data to S3
+      - name: Run Batch Predictions
+        working-directory: ${{ env.PROJECT_DIR }}/src
+        run: python predict.py
+
+
+        
