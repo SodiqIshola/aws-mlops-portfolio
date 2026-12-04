@@ -1,0 +1,126 @@
+name: "Project 01: Deploy Infrastructure"
+
+# Supports both manual runs from the Actions UI and calls from 01-ml-pipeline.yml
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: "Target deployment environment"
+        required: false
+        type: string
+        default: "dev"
+      aws_region:
+        description: "AWS region to deploy infrastructure into"
+        required: false
+        type: string
+        default: "us-east-1"
+    outputs:
+      s3_bucket_names:
+        description: "JSON map of created S3 bucket names"
+        value: ${{ jobs.terraform-apply.outputs.s3_bucket_names }}
+      sagemaker_role_arn:
+        description: "ARN of the SageMaker execution role"
+        value: ${{ jobs.terraform-apply.outputs.sagemaker_role_arn }}
+      model_package_group_arn:
+        description: "ARN of the SageMaker Model Package Group"
+        value: ${{ jobs.terraform-apply.outputs.model_package_group_arn }}
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Select the target deployment environment"
+        required: true
+        type: choice
+        default: "dev"
+        options:
+          - dev
+          - staging
+          - prod
+      aws_region:
+        description: "Select the AWS region to deploy infrastructure"
+        required: true
+        type: choice
+        default: "us-east-1"
+        options:
+          - us-east-1
+          - us-east-2
+          - us-west-2
+          - ca-central-1
+          - eu-west-1
+
+# Isolate concurrency per environment so dev and prod deploys don't block each other
+concurrency:
+  group: terraform-01-${{ inputs.environment || 'dev' }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+  AWS_REGION: ${{ inputs.aws_region || 'us-east-1' }}
+  INFRA_DIR: 01-aws-sagemaker-churn-pipeline/infrastructure
+  PROJECT_NAME: housing-churn-pipeline
+
+jobs:
+  terraform-apply:
+    name: Validate, Plan & Apply AWS Infra (${{ inputs.environment || 'dev' }})
+    runs-on: ubuntu-latest
+
+    outputs:
+      s3_bucket_names: ${{ steps.tf-outputs.outputs.s3_bucket_names }}
+      sagemaker_role_arn: ${{ steps.tf-outputs.outputs.sagemaker_role_arn }}
+      model_package_group_arn: ${{ steps.tf-outputs.outputs.model_package_group_arn }}
+
+    defaults:
+      run:
+        working-directory: ${{ env.INFRA_DIR }}
+
+    steps:
+      # 1. Checkout code and authenticate with AWS via OIDC
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # 2. Setup Terraform, check formatting, and validate configuration
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Terraform Format Check
+        run: terraform fmt -check -recursive
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      # 3. Preview and apply infrastructure changes for the selected environment
+      - name: Terraform Plan
+        run: |
+          terraform plan \
+            -var="project_name=$PROJECT_NAME" \
+            -var="environment=$ENVIRONMENT" \
+            -var="aws_region=$AWS_REGION" \
+            -out=tfplan
+
+      - name: Terraform Apply
+        run: terraform apply -auto-approve tfplan
+
+      # 4. Export outputs for downstream ML jobs
+      - name: Export Terraform Outputs
+        id: tf-outputs
+        run: |
+          echo "s3_bucket_names=$(terraform output -json s3_bucket_names)" >> $GITHUB_OUTPUT
+          echo "sagemaker_role_arn=$(terraform output -raw sagemaker_role_arn)" >> $GITHUB_OUTPUT
+          echo "model_package_group_arn=$(terraform output -raw model_package_group_arn)" >> $GITHUB_OUTPUT
+
+
+          
