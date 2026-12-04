@@ -25,11 +25,13 @@ resource "aws_cloudwatch_log_group" "sagemaker_processing_logs" {
   tags              = local.common_tags
 }
 
-# SNS topic to send notifications when an ML job fails
+# SNS topic to send notifications when an ML job fails (encrypted with default AWS SNS key)
 resource "aws_sns_topic" "ml_alerts" {
-  name = "${var.project_name}-${var.environment}-ml-alerts"
-  tags = local.common_tags
+  name              = "${var.project_name}-${var.environment}-ml-alerts"
+  kms_master_key_id = "alias/aws/sns"
+  tags              = local.common_tags
 }
+
 
 # CloudWatch alarm triggered whenever a SageMaker training job fails
 resource "aws_cloudwatch_metric_alarm" "training_job_failed" {
