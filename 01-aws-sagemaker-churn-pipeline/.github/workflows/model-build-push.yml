@@ -1,0 +1,85 @@
+name: "Project 01: Build & Push ML Container"
+
+# Trigger rule: 'workflow_call' allows this reusable workflow to be invoked
+# by the root repository trigger file (.github/workflows/trigger-01-churn-pipeline.yml).
+on:
+  workflow_call:
+
+# Required security permissions:
+# - id-token: write -> Allows GitHub Actions to request a temporary OIDC token for AWS
+# - contents: read  -> Allows the runner to read your Dockerfile and Python scripts
+permissions:
+  id-token: write
+  contents: read
+
+# Global variables used across all steps in this workflow
+env:
+  AWS_REGION: us-east-1
+  PROJECT_NAME: housing-churn-pipeline
+  SRC_DIR: 01-aws-sagemaker-churn-pipeline/src
+
+jobs:
+  build-and-push:
+    name: Build & Push Docker Image to ECR
+    runs-on: ubuntu-latest
+
+    steps:
+      # ========================================================================
+      # STAGE 1: Checkout Code & Authenticate with AWS
+      # ========================================================================
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # Authenticates with AWS using short-lived OIDC tokens (no permanent IAM keys needed)
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # ========================================================================
+      # STAGE 2: Verify ECR Repository Exists (Safety Check)
+      # ========================================================================
+      # Even though Stage 1 (infra-deploy.yml) provisions the ECR repo via Terraform,
+      # this check guarantees the build never fails if the workflow is triggered standalone.
+      - name: Verify ECR Repository Exists (Skip Creation if Yes)
+        env:
+          ECR_REPO: ${{ env.PROJECT_NAME }}-repo
+        run: |
+          if aws ecr describe-repositories --repository-names "$ECR_REPO" >/dev/null 2>&1; then
+            echo "ECR repository '$ECR_REPO' already exists. Continuing to build..."
+          else
+            echo "ECR repository '$ECR_REPO' not found. Creating it now..."
+            aws ecr create-repository --repository-name "$ECR_REPO"
+          fi
+
+      # ========================================================================
+      # STAGE 3: Authenticate Docker Client to Amazon ECR
+      # ========================================================================
+      # Retrieves a temporary ECR login token and logs the runner's Docker daemon into ECR
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # ========================================================================
+      # STAGE 4: Build, Tag & Push Container Image to ECR
+      # ========================================================================
+      # Builds the Docker image from the src/ folder (containing Dockerfile, train.py, serve.py).
+      # Tags the image twice:
+      #   1. 'sha-<commit>' -> Matches the ECR lifecycle cleanup rule in main.tf for traceability
+      #   2. 'latest'       -> Always points to the newest build for SageMaker jobs/endpoints
+      - name: Build, Tag, and Push Image from src/
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPO: ${{ env.PROJECT_NAME }}-repo
+          IMAGE_TAG: sha-${{ github.sha }}
+        run: |
+          docker build \
+            -t $ECR_REGISTRY/$ECR_REPO:$IMAGE_TAG \
+            -t $ECR_REGISTRY/$ECR_REPO:latest \
+            ./$SRC_DIR
+
+          docker push $ECR_REGISTRY/$ECR_REPO:$IMAGE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPO:latest
+
+

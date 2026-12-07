@@ -1,0 +1,76 @@
+
+Quick Local Verification (Both train and serve)
+
+Once you save those 4 files, you can test both modes locally before pushing to AWS ECR:
+
+
+# 1. Build the Docker image
+docker build -t housing-predictor .
+
+# 2. Test Training Mode (creates test_model/model.joblib)
+mkdir -p test_data test_model
+cp california_housing.csv test_data/
+
+docker run --rm \
+  -v $(pwd)/test_data:/opt/ml/input/data/training \
+  -v $(pwd)/test_model:/opt/ml/model \
+  housing-predictor train
+
+# 3. Test Serving Mode (starts local API on port 8080)
+docker run --rm -d -p 8080:8080 --name test-server \
+  -v $(pwd)/test_model:/opt/ml/model \
+  housing-predictor serve
+
+# 4. Send a sample prediction request (with total_bedrooms intentionally missing to test imputation!)
+curl -X POST http://localhost:8080/invocations \
+  -H "Content-Type: application/json" \
+  -d '{"longitude": -122.23, "latitude": 37.88, "housing_median_age": 41.0, "total_rooms": 880.0, "population": 322.0, "households": 126.0, "median_income": 8.3252, "ocean_proximity": "NEAR BAY"}'
+
+# 5. Stop the test container and clean up temporary folders
+docker stop test-server
+rm -rf test_data test_model
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Side-by-Side Comparison
+
+
+Feature	SageMaker Processing (run_pipeline.py)	GitHub Actions Runner (preprocessing.py only)
+Files needed	preprocessing.py + run_pipeline.py	preprocessing.py only
+Where Python runs	AWS SageMaker container (ml.t3.medium)	GitHub Actions Ubuntu VM
+Startup speed	~2–3 mins (container spin-up)	Instant (~5 seconds)
+Cost	~$0.05/hr (billed per second)	Free (included in GitHub Actions minutes)
+Best for	Large datasets, strict AWS data governance	Small datasets (< 1 GB), fast demos, zero cost

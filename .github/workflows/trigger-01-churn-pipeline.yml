@@ -1,0 +1,60 @@
+name: "Trigger: 01-aws-sagemaker-churn-pipeline"
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - '01-aws-sagemaker-churn-pipeline/**'
+      - '.github/workflows/trigger-01-churn-pipeline.yml'
+  workflow_dispatch: # Manual button runs all 3 stages end-to-end
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  # ============================================================================
+  # STAGE 1: Provision/Verify S3 Buckets, ECR, IAM & Lambda Trigger
+  # ============================================================================
+  deploy-infra:
+    name: Stage 1 - Infrastructure
+    uses: ./01-aws-sagemaker-churn-pipeline/.github/workflows/infra-deploy.yml
+    secrets: inherit
+
+  # ============================================================================
+  # STAGE 2: Build ML Docker Image & Push to ECR
+  # ============================================================================
+  build-model:
+    name: Stage 2 - ML Container Build
+    needs: deploy-infra
+    uses: ./01-aws-sagemaker-churn-pipeline/.github/workflows/model-build-push.yml
+    secrets: inherit
+
+  # ============================================================================
+  # STAGE 3: Upload CSV to S3 (Only when data/ changes or run manually)
+  # ============================================================================
+  # Checking git diff prevents unnecessary SageMaker training charges when you
+  # only edit README.md or Terraform comments.
+  check-data-change:
+    name: Check if Dataset Changed
+    runs-on: ubuntu-latest
+    outputs:
+      should_upload: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: diff
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || git diff --name-only HEAD~1 HEAD | grep -q "^01-aws-sagemaker-churn-pipeline/data/"; then
+            echo "changed=true" >> $GITHUB_OUTPUT
+          else
+            echo "changed=false" >> $GITHUB_OUTPUT
+          fi
+
+  upload-data:
+    name: Stage 3 - Upload Data & Trigger Training
+    needs: [deploy-infra, build-model, check-data-change]
+    if: needs.check-data-change.outputs.should_upload == 'true'
+    uses: ./01-aws-sagemaker-churn-pipeline/.github/workflows/upload-data-s3.yml
+    secrets: inherit
