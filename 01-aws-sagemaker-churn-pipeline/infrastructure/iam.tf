@@ -18,7 +18,7 @@ data "aws_iam_policy_document" "sagemaker_assume_role" {
 
     principals {
       type        = "Service"
-      identifiers = ["://amazonaws.com"]
+      identifiers = ["sagemaker.amazonaws.com"]
     }
   }
 }
