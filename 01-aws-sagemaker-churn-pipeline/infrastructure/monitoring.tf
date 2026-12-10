@@ -1,15 +1,6 @@
-# ==============================================================================
 # CLOUDWATCH LOGS & ALARMS FOR SAGEMAKER
-# ==============================================================================
-# This file creates environment-isolated CloudWatch log groups and failure
-# alerts for our ML pipeline.
-#
-# Why pre-create these resources?
-# - Multi-Env Isolation: Prefixing log groups with project + environment prevents
-#   collisions when deploying dev, staging, and prod in the same AWS region.
-# - Cost Control: Enforces a 30-day log expiration (auto-created logs never expire).
-# - Observability: Sends SNS alerts if a SageMaker job fails.
-# ==============================================================================
+# This file creates environment-isolated CloudWatch log groups and failure alerts for our ML pipeline.
+
 
 # Log group for training jobs (isolated by project and environment)
 resource "aws_cloudwatch_log_group" "sagemaker_training_logs" {

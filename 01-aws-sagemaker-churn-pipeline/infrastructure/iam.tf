@@ -1,14 +1,6 @@
-# ==============================================================================
 # IAM ROLE & PERMISSIONS FOR SAGEMAKER
-# ==============================================================================
-# This file creates the execution role that Amazon SageMaker assumes to run 
-# ML jobs on our behalf. It follows least-privilege security:
-# - S3 Access: Reads raw data (read-only) and writes to working/model buckets.
-# - Monitoring: Writes logs only to pre-created CloudWatch log groups and 
-#   publishes metrics only to SageMaker namespaces.
-# - Model Registry: Registers and updates trained models in our package group.
-# - Containers: Pulls ML Docker images from Amazon ECR.
-# ==============================================================================
+# This file creates the execution role that Amazon SageMaker assumes to run ML jobs on our behalf. It follows least-privilege security:
+
 
 # Allow the AWS SageMaker service to assume this IAM role
 data "aws_iam_policy_document" "sagemaker_assume_role" {

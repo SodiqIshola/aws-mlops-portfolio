@@ -1,23 +1,10 @@
 name: "Project 01: Destroy Infrastructure"
 
-# Supports manual one-click teardown with environment/region selectors and safety check
 on:
-  workflow_call:
-    inputs:
-      environment:
-        description: "Target deployment environment to tear down"
-        required: false
-        type: string
-        default: "dev"
-      aws_region:
-        description: "AWS region where infrastructure was deployed"
-        required: false
-        type: string
-        default: "us-east-1"
   workflow_dispatch:
     inputs:
       environment:
-        description: "Select the environment to tear down"
+        description: "Select the target deployment environment"
         required: true
         type: choice
         default: "dev"
@@ -25,39 +12,47 @@ on:
           - dev
           - staging
           - prod
+
       aws_region:
-        description: "Select the AWS region to tear down"
+        description: AWS region
         required: true
-        type: choice
-        default: "us-east-1"
-        options:
-          - us-east-1
-          - us-east-2
-          - us-west-2
-          - ca-central-1
-          - eu-west-1
-      confirm_destroy:
-        description: "Type 'DESTROY' to confirm tearing down all AWS infrastructure"
+        type: string
+        default: us-east-1
+
+      deployment_run_id:
+        description: GitHub Actions run ID of the deployment
         required: true
         type: string
 
+      confirm_destroy:
+        description: Confirm that you want to destroy this infrastructure
+        required: true
+        type: choice
+        options:
+          - no
+          - yes
+        default: no
+
+# Use the same concurrency group as deploy.yaml.
 concurrency:
-  group: terraform-01-${{ inputs.environment || 'dev' }}-${{ github.ref }}
+  group: terraform-01-${{ inputs.environment }}
   cancel-in-progress: false
 
 permissions:
   id-token: write
   contents: read
+  actions: read
 
 env:
-  ENVIRONMENT: ${{ inputs.environment || 'dev' }}
-  AWS_REGION: ${{ inputs.aws_region || 'us-east-1' }}
+  ENVIRONMENT: ${{ inputs.environment }}
+  AWS_REGION: ${{ inputs.aws_region }}
   INFRA_DIR: 01-aws-sagemaker-churn-pipeline/infrastructure
   PROJECT_NAME: housing-churn-pipeline
 
 jobs:
   terraform-destroy:
-    name: Teardown AWS Infra (${{ inputs.environment || 'dev' }})
+    name: Destroy Terraform Infrastructure
+    if: inputs.confirm_destroy == 'yes'
     runs-on: ubuntu-latest
 
     defaults:
@@ -65,38 +60,54 @@ jobs:
         working-directory: ${{ env.INFRA_DIR }}
 
     steps:
-      # 1. Require explicit 'DESTROY' confirmation on manual runs
-      - name: Verify Teardown Confirmation
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.confirm_destroy != 'DESTROY'
-        run: |
-          echo "Teardown aborted: You must type 'DESTROY' to confirm."
-          exit 1
-
-      # 2. Checkout code and authenticate with AWS via OIDC
+      # Checkout code and authenticate with AWS via OIDC
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Configure AWS Credentials via OIDC
+      # Authenticate to AWS using GitHub Actions OIDC.
+      - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      # 3. Initialize Terraform and remove all provisioned AWS resources for that environment
+      # Setup Terraform
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.9.8
 
+      # Initialize Terraform before restoring the local state file.
       - name: Terraform Init
-        run: terraform init
+        run: terraform init -input=false
 
+      # Download the state artifact from the selected deployment run.
+      - name: Download Terraform State Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: terraform-state-${{ env.ENVIRONMENT }}-${{ inputs.deployment_run_id }}
+          path: ${{ env.INFRA_DIR }}/state-backup
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.deployment_run_id }}
+
+      # Restore the downloaded state into Terraform's working directory.
+      - name: Restore Terraform State
+        run: |
+          if [ -f state-backup/terraform.tfstate ]; then
+            cp state-backup/terraform.tfstate terraform.tfstate
+            echo "Terraform state restored successfully."
+          else
+            echo "Terraform state artifact is missing."
+            exit 1
+          fi
+
+      # Destroy only the infrastructure tracked in the restored state.
       - name: Terraform Destroy
         run: |
           terraform destroy \
+            -input=false \
+            -auto-approve \
             -var="project_name=$PROJECT_NAME" \
             -var="environment=$ENVIRONMENT" \
-            -var="aws_region=$AWS_REGION" \
-            -auto-approve
-
-            
+            -var="aws_region=$AWS_REGION"
