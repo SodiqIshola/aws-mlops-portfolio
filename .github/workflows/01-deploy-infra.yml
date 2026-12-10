@@ -1,6 +1,8 @@
 name: "Project 01: Deploy Infrastructure"
 
-# Supports both manual runs from the Actions UI and calls from 01-ml-pipeline.yml
+# Supports two ways of running this workflow:
+# - workflow_dispatch: Allows you to start the deployment manually from the GitHub Actions UI.
+# - workflow_call: Allows another workflow, such as 01-ml-pipeline.yml, to reuse this deployment workflow.
 on:
   workflow_call:
     inputs:
@@ -14,6 +16,7 @@ on:
         required: false
         type: string
         default: "us-east-1"
+
     outputs:
       s3_bucket_names:
         description: "JSON map of created S3 bucket names"
@@ -24,6 +27,7 @@ on:
       model_package_group_arn:
         description: "ARN of the SageMaker Model Package Group"
         value: ${{ jobs.terraform-apply.outputs.model_package_group_arn }}
+
   workflow_dispatch:
     inputs:
       environment:
@@ -47,9 +51,11 @@ on:
           - ca-central-1
           - eu-west-1
 
-# Isolate concurrency per environment so dev and prod deploys don't block each other
+
+# Prevent deployment and destruction from running against the same
+# environment at the same time. Use the same group in destroy.yaml.
 concurrency:
-  group: terraform-01-${{ inputs.environment || 'dev' }}-${{ github.ref }}
+  group: terraform-01-${{ inputs.environment || 'dev' }}
   cancel-in-progress: false
 
 permissions:
@@ -77,66 +83,81 @@ jobs:
         working-directory: ${{ env.INFRA_DIR }}
 
     steps:
-      # 1. Checkout code and authenticate with AWS via OIDC
+      # Checkout repository 
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-
-
-      - name: Debug GitHub OIDC Claims
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const token = await core.getIDToken('sts.amazonaws.com');
-            const payload = JSON.parse(
-              Buffer.from(token.split('.')[1], 'base64').toString()
-            );
-
-            console.log("OIDC Audience:", payload.aud);
-            console.log("OIDC Subject:", payload.sub);
-
-
-
+      # Authenticate to AWS using GitHub Actions OIDC.
       - name: Configure AWS Credentials via OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      # 2. Setup Terraform, check formatting, and validate configuration
+      # Setup Terraform
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.9.8
 
+      # Initialize Terraform with local state
       - name: Terraform Init
-        run: terraform init
+        run: terraform init -input=false
 
+      # Validate Terraform configuration
       - name: Terraform Format Check
         run: terraform fmt -check -recursive
 
       - name: Terraform Validate
         run: terraform validate
 
-      # 3. Preview and apply infrastructure changes for the selected environment
+      # Create an execution plan before making infrastructure changes.
       - name: Terraform Plan
+        id: tf-plan
         run: |
           terraform plan \
+            -input=false \
             -var="project_name=$PROJECT_NAME" \
             -var="environment=$ENVIRONMENT" \
             -var="aws_region=$AWS_REGION" \
             -out=tfplan
 
+      # Apply the reviewed execution plan.
       - name: Terraform Apply
-        run: terraform apply -auto-approve tfplan
+        id: tf-apply
+        run: terraform apply -input=false -auto-approve tfplan
 
-      # 4. Export outputs for downstream ML jobs
+
+      # Save the latest state after apply, including when apply fails.
+      # A failed apply may still have created some infrastructure.
+      - name: Backup Terraform State
+        id: state-backup
+        if: always() && steps.tf-plan.outcome == 'success'
+        run: |
+          if [ -f terraform.tfstate ]; then
+            echo "Terraform state file found and ready for backup."
+          else
+            echo "No Terraform state file found."
+            exit 1
+          fi
+
+      # Upload the state so destroy.yaml can restore it later.
+      - name: Upload Terraform State Artifact
+        if: always() && steps.state-backup.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-state-${{ env.ENVIRONMENT }}-${{ github.run_id }}
+          path: ${{ env.INFRA_DIR }}/terraform.tfstate
+          retention-days: 30
+          if-no-files-found: error
+
+      # Export outputs only when Terraform apply succeeds for downstream ML jobs
       - name: Export Terraform Outputs
         id: tf-outputs
+        if: always() && steps.tf-apply.outcome == 'success'
         run: |
-          echo "s3_bucket_names=$(terraform output -json s3_bucket_names)" >> $GITHUB_OUTPUT
-          echo "sagemaker_role_arn=$(terraform output -raw sagemaker_role_arn)" >> $GITHUB_OUTPUT
-          echo "model_package_group_arn=$(terraform output -raw model_package_group_arn)" >> $GITHUB_OUTPUT
-
+          echo "s3_bucket_names=$(terraform output -json s3_bucket_names)" >> "$GITHUB_OUTPUT"
+          echo "sagemaker_role_arn=$(terraform output -raw sagemaker_role_arn)" >> "$GITHUB_OUTPUT"
+          echo "model_package_group_arn=$(terraform output -raw model_package_group_arn)" >> "$GITHUB_OUTPUT"
 
           

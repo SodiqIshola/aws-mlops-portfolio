@@ -1,17 +1,6 @@
-# ==============================================================================
 # S3 BUCKETS FOR MACHINE LEARNING WORKFLOWS
-# ==============================================================================
 # This file creates and secures S3 storage buckets for each stage of our ML 
 # pipeline (defined in `local.bucket_purposes`, such as raw, processed, and models).
-#
-# Key features applied to every bucket:
-# - Security: Blocks all public access, encrypts files at rest (AES256), and 
-#   forces encrypted HTTPS connections for data in transit.
-# - Access Control: Locks buckets down so only SageMaker, Terraform CI/CD, 
-#   AWS services, and approved admin/break-glass roles can access them.
-# - Data & Cost Management: Keeps file history via versioning and automatically 
-#   deletes old file versions after 90 days to save on storage costs.
-# ==============================================================================
 
 
 # Create an S3 bucket for each ML stage defined in local.bucket_purposes (e.g., raw, processed, models)

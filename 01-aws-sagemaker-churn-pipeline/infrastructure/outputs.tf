@@ -1,11 +1,7 @@
-
-# ==============================================================================
 # TERRAFORM OUTPUTS
-# ==============================================================================
 # This file exports key resource names and ARNs after Terraform finishes running.
 # These values are passed into Python ML scripts, AWS CLI commands, or CI/CD 
 # pipelines (like GitHub Actions) so nothing has to be hardcoded.
-# ==============================================================================
 
 # Output a map of all created S3 bucket names (e.g., raw-data, processed-data, models)
 output "s3_bucket_names" {

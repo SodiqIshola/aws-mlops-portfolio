@@ -1,9 +1,6 @@
-# ==============================================================================
 # TERRAFORM & PROVIDER VERSION CONSTRAINTS
-# ==============================================================================
 # This file locks the minimum Terraform CLI version and provider versions
 # to ensure consistent deployments across local machines and CI/CD runners.
-# ==============================================================================
 
 terraform {
   required_version = ">= 1.9.0"
