@@ -33,6 +33,7 @@ on:
 permissions:
   id-token: write
   contents: read
+  actions: read
 
 env:
   ENVIRONMENT: ${{ inputs.environment || 'dev' }}
