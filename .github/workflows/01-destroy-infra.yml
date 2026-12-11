@@ -29,9 +29,10 @@ on:
         required: true
         type: choice
         options:
-          - no
-          - yes
-        default: no
+          - "no"
+          - "yes"
+        default: "no"
+
 
 # Use the same concurrency group as deploy.yaml.
 concurrency:
@@ -94,13 +95,15 @@ jobs:
       # Restore the downloaded state into Terraform's working directory.
       - name: Restore Terraform State
         run: |
-          if [ -f state-backup/terraform.tfstate ]; then
-            cp state-backup/terraform.tfstate terraform.tfstate
-            echo "Terraform state restored successfully."
+          STATE_FILE=$(find state-backup -name "terraform.tfstate" | head -n 1)
+          if [ -n "$STATE_FILE" ]; then
+            cp "$STATE_FILE" terraform.tfstate
+            echo "Terraform state restored from $STATE_FILE"
           else
-            echo "Terraform state artifact is missing."
+            echo "Error: terraform.tfstate not found inside state-backup/"
             exit 1
           fi
+
 
       # Destroy only the infrastructure tracked in the restored state.
       - name: Terraform Destroy
@@ -111,3 +114,5 @@ jobs:
             -var="project_name=$PROJECT_NAME" \
             -var="environment=$ENVIRONMENT" \
             -var="aws_region=$AWS_REGION"
+
+            
